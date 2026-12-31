@@ -9,15 +9,20 @@ import '../../data/groups_repository.dart';
 import '../../data/loans_repository.dart';
 import '../../data/profile_repository.dart';
 import '../../data/push_notifications.dart';
+import '../../domain/models/expense.dart';
 import '../../domain/models/group.dart';
 import '../account/account_screen.dart';
 import '../dialogs.dart';
+import '../expenses/expense_form_screen.dart';
+import '../loans/loan_form_screen.dart';
 import '../loans/loans_screen.dart';
 import '../theme.dart';
+import 'group_card.dart';
 import 'group_screen.dart';
+import 'home_sections.dart';
 
-/// Lista de grupos del usuario, con opciones para crear uno o unirse con un
-/// código de invitación.
+/// Pantalla inicial: total de deudas, acciones rápidas, los grupos del usuario
+/// y sus últimos movimientos.
 class GroupsScreen extends StatefulWidget {
   const GroupsScreen({
     super.key,
@@ -41,19 +46,40 @@ class GroupsScreen extends StatefulWidget {
 }
 
 class _GroupsScreenState extends State<GroupsScreen> {
-  late Future<List<Group>> _myGroups = widget.groups.myGroups();
+  late Future<List<Group>> _myGroups;
   late final StreamSubscription<String> _pushTaps;
+  late final AppLifecycleListener _lifecycle;
+
+  /// La última lista que cargó bien, para no vaciar la pantalla al recargar.
+  List<Group>? _lastGroups;
+
+  /// Los datos de cada grupo por id, para el resumen de su tarjeta. Llegan
+  /// después de la lista. Si una recarga falla, quedan los anteriores.
+  final _groupData = <String, GroupData>{};
+  final _loansData = <String, LoansData>{};
+
+  String _firstName = '';
+
+  /// Grupos cuya última carga falló.
+  final _failed = <String>{};
+
+  /// Número de la última recarga: lo que llegue de las anteriores se ignora.
+  int _lastLoad = 0;
 
   @override
   void initState() {
     super.initState();
+    _reload();
+    _loadName();
     _openInitialGroup();
     _pushTaps = widget.push.openedGroupIds.listen(_openFromPush);
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
   }
 
   @override
   void dispose() {
     _pushTaps.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -87,21 +113,186 @@ class _GroupsScreenState extends State<GroupsScreen> {
     } catch (_) {}
   }
 
-  void _reload() {
+  /// Con otra pantalla encima no hace falta: al volver de ella se recarga.
+  void _onResume() {
+    if (ModalRoute.of(context)?.isCurrent ?? false) _reload();
+  }
+
+  /// Recarga la lista y después los datos de cada grupo. No lanza errores.
+  Future<void> _reload() async {
+    final load = ++_lastLoad;
     final future = widget.groups.myGroups();
     // Bloque con llaves: setState no acepta un callback que devuelva Future.
     setState(() {
       _myGroups = future;
     });
+    try {
+      final groups = await future;
+      if (!mounted || load != _lastLoad) return;
+      setState(() => _lastGroups = groups);
+      await Future.wait([for (final g in groups) _loadData(g, load)]);
+    } catch (_) {
+      if (load == _lastLoad && _lastGroups != null) {
+        _showMessage('No se pudo actualizar. Mostrando lo último cargado.');
+      }
+    }
   }
 
-  Future<void> _createGroup() async {
-    final group = await showDialog<_NewGroup>(
-      context: context,
-      builder: (_) => const _NewGroupDialog(),
+  /// Si falla, solo esa tarjeta queda sin resumen.
+  Future<void> _loadData(Group group, int load) async {
+    try {
+      if (group.kind == GroupKind.loans) {
+        final data = await widget.loans.load(group.id);
+        if (!mounted || load != _lastLoad) return;
+        setState(() => _loansData[group.id] = data);
+      } else {
+        final data = await widget.groupData.load(group.id);
+        if (!mounted || load != _lastLoad) return;
+        setState(() => _groupData[group.id] = data);
+      }
+      _failed.remove(group.id);
+    } catch (_) {
+      if (!mounted || load != _lastLoad) return;
+      setState(() => _failed.add(group.id));
+    }
+  }
+
+  /// Abre el gasto o préstamo nuevo de [group] sin entrar.
+  Future<void> _add(Group group) async {
+    final userId = widget.auth.currentUserId;
+    if (userId == null) return;
+    final loans = _loansData[group.id];
+    final data = _groupData[group.id];
+    final Widget form;
+    if (loans != null) {
+      form = LoanFormScreen(
+        groupId: group.id,
+        repository: widget.loans,
+        people: loans.people,
+      );
+    } else if (data != null) {
+      form = ExpenseFormScreen(
+        repository: widget.groupData,
+        groupId: group.id,
+        data: data,
+        personal: group.isPersonal,
+        currentUserId: userId,
+      );
+    } else {
+      _showMessage(
+        _failed.contains(group.id)
+            ? 'No se pudo cargar ${group.name}. Deslizá hacia abajo para '
+                  'reintentar.'
+            : 'Todavía está cargando. Probá de nuevo en unos segundos.',
+      );
+      return;
+    }
+    final added = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => form));
+    if (added != true || !mounted) return;
+    // El dato de la tarjeta puede no cambiar (p. ej. un gasto de otro mes).
+    _showMessage(
+      loans != null
+          ? 'Préstamo agregado en ${group.name}.'
+          : 'Gasto agregado en ${group.name}.',
     );
-    if (group == null) return;
-    await _runAndOpen(() => widget.groups.createGroup(group.name, group.kind));
+    await _reload();
+  }
+
+  /// Elige qué crear, o unirse a un grupo con un código.
+  Future<void> _new() async {
+    final choice = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => _Sheet(
+        title: '¿Qué querés agregar?',
+        children: [
+          for (final option in _options)
+            ListTile(
+              leading: KindAvatar(kind: option.kind),
+              title: Text(option.title),
+              subtitle: Text(option.description),
+              onTap: () =>
+                  Navigator.of(context).pop(() => _createGroup(option)),
+            ),
+          ListTile(
+            leading: const CircleAvatar(
+              radius: 22,
+              backgroundColor: AppColors.accentTint,
+              foregroundColor: AppColors.ink,
+              child: Icon(Icons.login),
+            ),
+            title: const Text('Unirme con un código'),
+            subtitle: const Text('Sumarte al grupo de otra persona.'),
+            onTap: () => Navigator.of(context).pop(_joinGroup),
+          ),
+        ],
+      ),
+    );
+    if (mounted) choice?.call();
+  }
+
+  Future<void> _createGroup(_Option option) async {
+    final name = await showTextPrompt(
+      context,
+      title: option.title,
+      label: 'Nombre',
+      hint: option.hint,
+      action: 'Crear',
+    );
+    if (name == null) return;
+    await _runAndOpen(() => widget.groups.createGroup(name, option.kind));
+  }
+
+  /// Acción rápida: carga un gasto o un préstamo. Si hay más de un lugar
+  /// posible pregunta en cuál; si no hay ninguno, ofrece crearlo.
+  Future<void> _quickAdd({required bool loan}) async {
+    final targets = [
+      for (final g in _lastGroups ?? const <Group>[])
+        if ((g.kind == GroupKind.loans) == loan) g,
+    ];
+    if (targets.isEmpty) return _new();
+    var target = targets.first;
+    if (targets.length > 1) {
+      final chosen = await showModalBottomSheet<Group>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (context) => _Sheet(
+          title: loan ? '¿Dónde va el préstamo?' : '¿Dónde va el gasto?',
+          children: [
+            for (final g in targets)
+              ListTile(
+                leading: KindAvatar(kind: g.kind),
+                title: Text(g.name),
+                onTap: () => Navigator.of(context).pop(g),
+              ),
+          ],
+        ),
+      );
+      if (chosen == null || !mounted) return;
+      target = chosen;
+    }
+    await _add(target);
+  }
+
+  Future<void> _editExpense(HomeGroup item, Expense expense) async {
+    final userId = widget.auth.currentUserId;
+    if (userId == null) return;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ExpenseFormScreen(
+          repository: widget.groupData,
+          groupId: item.group.id,
+          data: item.data!,
+          personal: item.group.isPersonal,
+          currentUserId: userId,
+          expense: expense,
+        ),
+      ),
+    );
+    if (changed == true && mounted) await _reload();
   }
 
   Future<void> _joinGroup() async {
@@ -123,9 +314,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
       _reload();
       if (mounted) _open(group);
     } on AppException catch (e) {
-      _showError(e.message);
+      _showMessage(e.message);
     } catch (_) {
-      _showError('No se pudo conectar. Revisá tu conexión a internet.');
+      _showMessage('No se pudo conectar. Revisá tu conexión a internet.');
     }
   }
 
@@ -156,13 +347,25 @@ class _GroupsScreenState extends State<GroupsScreen> {
     if (mounted) _reload();
   }
 
-  void _openAccount() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => AccountScreen(auth: widget.auth, profile: widget.profile),
-    ),
-  );
+  Future<void> _openAccount() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            AccountScreen(auth: widget.auth, profile: widget.profile),
+      ),
+    );
+    if (mounted) _loadName();
+  }
 
-  void _showError(String message) {
+  /// El nombre para el saludo. Si falla, queda el título de siempre.
+  Future<void> _loadName() async {
+    try {
+      final name = (await widget.profile.myDisplayName()).trim();
+      if (mounted) setState(() => _firstName = name.split(' ').first);
+    } catch (_) {}
+  }
+
+  void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -172,7 +375,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Mitimiti'),
+        centerTitle: false,
+        title: Text(_firstName.isEmpty ? 'Mitimiti' : 'Hola, $_firstName'),
         actions: [
           IconButton(
             tooltip: 'Mi cuenta',
@@ -185,115 +389,104 @@ class _GroupsScreenState extends State<GroupsScreen> {
       body: FutureBuilder<List<Group>>(
         future: _myGroups,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
+          final groups = _lastGroups;
+          if (groups == null) {
+            // Al reintentar, el error anterior sigue ahí hasta que termine.
+            if (!snapshot.hasError ||
+                snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
             return _Message(
               text: 'No se pudieron cargar tus datos.',
               actionLabel: 'Reintentar',
               onAction: _reload,
             );
           }
-          final groups = snapshot.data!;
-          if (groups.isEmpty) {
-            return const _Message(
+          final items = [
+            for (final g in groups)
+              HomeGroup(
+                group: g,
+                currentUserId: widget.auth.currentUserId,
+                data: _groupData[g.id],
+                loans: _loansData[g.id],
+                failed: _failed.contains(g.id),
+              ),
+          ];
+          if (items.isEmpty) {
+            return _Message(
               text:
                   'Todavía no tenés nada.\n'
-                  'Creá algo para anotar tus gastos, repartirlos con otros o '
-                  'llevar tus préstamos, o unite con un código.',
+                  'Anotá tus gastos, repartilos con otros o llevá la cuenta '
+                  'de tus préstamos.',
+              actionLabel: 'Empezar',
+              onAction: _new,
             );
           }
           return RefreshIndicator(
-            onRefresh: () async {
-              _reload();
-              await _myGroups;
-            },
+            onRefresh: _reload,
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
-                for (final group in groups)
-                  Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
+                HomeTotalCard(items: items),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: QuickAction(
+                        icon: Icons.add,
+                        label: 'Gasto',
+                        onTap: () => _quickAdd(loan: false),
                       ),
-                      leading: _KindAvatar(kind: group.kind),
-                      title: Text(group.name),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _open(group),
                     ),
+                    Expanded(
+                      child: QuickAction(
+                        icon: Icons.handshake_outlined,
+                        label: 'Préstamo',
+                        onTap: () => _quickAdd(loan: true),
+                      ),
+                    ),
+                    Expanded(
+                      child: QuickAction(
+                        icon: Icons.dashboard_customize_outlined,
+                        label: 'Nuevo',
+                        onTap: _new,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text(
+                    'Tus espacios',
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
+                ),
+                GroupGrid(items: items, onTap: _open),
+                RecentMovements(
+                  items: items,
+                  onTapExpense: _editExpense,
+                  onTapGroup: _open,
+                ),
               ],
             ),
           );
         },
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _joinGroup,
-                  icon: const Icon(Icons.login),
-                  label: const Text('Unirme'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _createGroup,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Crear'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
 
-/// Ícono de cada tipo, con uno de los colores del logo para distinguirlos.
-class _KindAvatar extends StatelessWidget {
-  const _KindAvatar({required this.kind});
-
-  final GroupKind kind;
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, background, foreground) = switch (kind) {
-      GroupKind.shared => (
-        Icons.group_outlined,
-        AppColors.accent,
-        AppColors.ink,
-      ),
-      GroupKind.personal => (
-        Icons.person_outline,
-        AppColors.ink,
-        AppColors.onInk,
-      ),
-      GroupKind.loans => (
-        Icons.handshake_outlined,
-        AppColors.coral,
-        AppColors.ink,
-      ),
-    };
-    return CircleAvatar(
-      radius: 22,
-      backgroundColor: background,
-      foregroundColor: foreground,
-      child: Icon(icon),
-    );
-  }
-}
+typedef _Option = ({
+  GroupKind kind,
+  String title,
+  String description,
+  String hint,
+});
 
 /// Lo que se puede crear, en el orden en que se ofrece.
-const _options = [
+const List<_Option> _options = [
   (
     kind: GroupKind.shared,
     title: 'En grupo',
@@ -314,78 +507,30 @@ const _options = [
   ),
 ];
 
-/// Lo que devuelve [_NewGroupDialog].
-typedef _NewGroup = ({String name, GroupKind kind});
+/// Hoja de opciones que sube desde abajo.
+class _Sheet extends StatelessWidget {
+  const _Sheet({required this.title, required this.children});
 
-/// Pide el nombre y el tipo del grupo nuevo.
-class _NewGroupDialog extends StatefulWidget {
-  const _NewGroupDialog();
-
-  @override
-  State<_NewGroupDialog> createState() => _NewGroupDialogState();
-}
-
-class _NewGroupDialogState extends State<_NewGroupDialog> {
-  final _name = TextEditingController();
-  var _kind = GroupKind.shared;
+  final String title;
+  final List<Widget> children;
 
   @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isEmpty) return;
-    Navigator.of(context).pop<_NewGroup>((name: name, kind: _kind));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('¿Para qué es?'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final option in _options)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: _KindAvatar(kind: option.kind),
-                title: Text(option.title),
-                subtitle: Text(option.description),
-                trailing: Icon(
-                  option.kind == _kind
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                ),
-                selected: option.kind == _kind,
-                onTap: () => setState(() => _kind = option.kind),
-              ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _name,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Nombre',
-                hintText: _options.firstWhere((o) => o.kind == _kind).hint,
-              ),
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          ),
+          ...children,
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(onPressed: _submit, child: const Text('Crear')),
-      ],
-    );
-  }
+    ),
+  );
 }
 
 class _Message extends StatelessWidget {
