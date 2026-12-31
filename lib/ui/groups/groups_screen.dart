@@ -12,8 +12,10 @@ import '../../data/push_notifications.dart';
 import '../../domain/models/group.dart';
 import '../account/account_screen.dart';
 import '../dialogs.dart';
+import '../expenses/expense_form_screen.dart';
+import '../loans/loan_form_screen.dart';
 import '../loans/loans_screen.dart';
-import '../theme.dart';
+import 'group_card.dart';
 import 'group_screen.dart';
 
 /// Lista de grupos del usuario, con opciones para crear uno o unirse con un
@@ -41,19 +43,37 @@ class GroupsScreen extends StatefulWidget {
 }
 
 class _GroupsScreenState extends State<GroupsScreen> {
-  late Future<List<Group>> _myGroups = widget.groups.myGroups();
+  late Future<List<Group>> _myGroups;
   late final StreamSubscription<String> _pushTaps;
+  late final AppLifecycleListener _lifecycle;
+
+  /// La última lista que cargó bien, para no vaciar la pantalla al recargar.
+  List<Group>? _lastGroups;
+
+  /// Los datos de cada grupo por id, para el resumen de su tarjeta. Llegan
+  /// después de la lista. Si una recarga falla, quedan los anteriores.
+  final _groupData = <String, GroupData>{};
+  final _loansData = <String, LoansData>{};
+
+  /// Grupos cuya última carga falló.
+  final _failed = <String>{};
+
+  /// Número de la última recarga: lo que llegue de las anteriores se ignora.
+  int _lastLoad = 0;
 
   @override
   void initState() {
     super.initState();
+    _reload();
     _openInitialGroup();
     _pushTaps = widget.push.openedGroupIds.listen(_openFromPush);
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
   }
 
   @override
   void dispose() {
     _pushTaps.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -87,12 +107,84 @@ class _GroupsScreenState extends State<GroupsScreen> {
     } catch (_) {}
   }
 
-  void _reload() {
+  /// Con otra pantalla encima no hace falta: al volver de ella se recarga.
+  void _onResume() {
+    if (ModalRoute.of(context)?.isCurrent ?? false) _reload();
+  }
+
+  /// Recarga la lista y después los datos de cada grupo. No lanza errores.
+  Future<void> _reload() async {
+    final load = ++_lastLoad;
     final future = widget.groups.myGroups();
     // Bloque con llaves: setState no acepta un callback que devuelva Future.
     setState(() {
       _myGroups = future;
     });
+    try {
+      final groups = await future;
+      if (!mounted || load != _lastLoad) return;
+      setState(() => _lastGroups = groups);
+      await Future.wait([for (final g in groups) _loadData(g, load)]);
+    } catch (_) {
+      if (load == _lastLoad && _lastGroups != null) {
+        _showMessage('No se pudo actualizar. Mostrando lo último cargado.');
+      }
+    }
+  }
+
+  /// Si falla, solo esa tarjeta queda sin resumen.
+  Future<void> _loadData(Group group, int load) async {
+    try {
+      if (group.kind == GroupKind.loans) {
+        final data = await widget.loans.load(group.id);
+        if (!mounted || load != _lastLoad) return;
+        setState(() => _loansData[group.id] = data);
+      } else {
+        final data = await widget.groupData.load(group.id);
+        if (!mounted || load != _lastLoad) return;
+        setState(() => _groupData[group.id] = data);
+      }
+      _failed.remove(group.id);
+    } catch (_) {
+      if (!mounted || load != _lastLoad) return;
+      setState(() => _failed.add(group.id));
+    }
+  }
+
+  /// Abre el gasto o préstamo nuevo de [group] sin entrar.
+  Future<void> _add(Group group) async {
+    final userId = widget.auth.currentUserId;
+    if (userId == null) return;
+    final loans = _loansData[group.id];
+    final data = _groupData[group.id];
+    final Widget form;
+    if (loans != null) {
+      form = LoanFormScreen(
+        groupId: group.id,
+        repository: widget.loans,
+        people: loans.people,
+      );
+    } else if (data != null) {
+      form = ExpenseFormScreen(
+        repository: widget.groupData,
+        groupId: group.id,
+        data: data,
+        personal: group.isPersonal,
+        currentUserId: userId,
+      );
+    } else {
+      return;
+    }
+    final added = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => form));
+    if (added != true || !mounted) return;
+    // El dato de la tarjeta puede no cambiar (p. ej. un gasto de otro mes).
+    _showMessage(
+      loans != null
+          ? 'Préstamo agregado en ${group.name}.'
+          : 'Gasto agregado en ${group.name}.',
+    );
+    await _reload();
   }
 
   Future<void> _createGroup() async {
@@ -123,9 +215,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
       _reload();
       if (mounted) _open(group);
     } on AppException catch (e) {
-      _showError(e.message);
+      _showMessage(e.message);
     } catch (_) {
-      _showError('No se pudo conectar. Revisá tu conexión a internet.');
+      _showMessage('No se pudo conectar. Revisá tu conexión a internet.');
     }
   }
 
@@ -162,7 +254,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
     ),
   );
 
-  void _showError(String message) {
+  void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -185,17 +277,19 @@ class _GroupsScreenState extends State<GroupsScreen> {
       body: FutureBuilder<List<Group>>(
         future: _myGroups,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
+          final groups = _lastGroups;
+          if (groups == null) {
+            // Al reintentar, el error anterior sigue ahí hasta que termine.
+            if (!snapshot.hasError ||
+                snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
             return _Message(
               text: 'No se pudieron cargar tus datos.',
               actionLabel: 'Reintentar',
               onAction: _reload,
             );
           }
-          final groups = snapshot.data!;
           if (groups.isEmpty) {
             return const _Message(
               text:
@@ -205,25 +299,19 @@ class _GroupsScreenState extends State<GroupsScreen> {
             );
           }
           return RefreshIndicator(
-            onRefresh: () async {
-              _reload();
-              await _myGroups;
-            },
+            onRefresh: _reload,
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 for (final group in groups)
-                  Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
-                      ),
-                      leading: _KindAvatar(kind: group.kind),
-                      title: Text(group.name),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _open(group),
-                    ),
+                  GroupCard(
+                    group: group,
+                    data: _groupData[group.id],
+                    loans: _loansData[group.id],
+                    failed: _failed.contains(group.id),
+                    currentUserId: widget.auth.currentUserId,
+                    onTap: () => _open(group),
+                    onAdd: () => _add(group),
                   ),
               ],
             ),
@@ -254,40 +342,6 @@ class _GroupsScreenState extends State<GroupsScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Ícono de cada tipo, con uno de los colores del logo para distinguirlos.
-class _KindAvatar extends StatelessWidget {
-  const _KindAvatar({required this.kind});
-
-  final GroupKind kind;
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, background, foreground) = switch (kind) {
-      GroupKind.shared => (
-        Icons.group_outlined,
-        AppColors.accent,
-        AppColors.ink,
-      ),
-      GroupKind.personal => (
-        Icons.person_outline,
-        AppColors.ink,
-        AppColors.onInk,
-      ),
-      GroupKind.loans => (
-        Icons.handshake_outlined,
-        AppColors.coral,
-        AppColors.ink,
-      ),
-    };
-    return CircleAvatar(
-      radius: 22,
-      backgroundColor: background,
-      foregroundColor: foreground,
-      child: Icon(icon),
     );
   }
 }
@@ -353,7 +407,7 @@ class _NewGroupDialogState extends State<_NewGroupDialog> {
             for (final option in _options)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: _KindAvatar(kind: option.kind),
+                leading: KindAvatar(kind: option.kind),
                 title: Text(option.title),
                 subtitle: Text(option.description),
                 trailing: Icon(

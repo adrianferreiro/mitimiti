@@ -12,3 +12,6 @@ const _months = [
 /// "Septiembre 2026".
 String formatMonth(DateTime month) =>
     '${_months[month.month - 1]} ${month.year}';
+
+/// "septiembre", para usar en medio de una frase.
+String monthName(DateTime month) => _months[month.month - 1].toLowerCase();
