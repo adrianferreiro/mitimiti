@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_exception.dart';
 import '../../data/auth_repository.dart';
+import '../../data/bill_draft_store.dart';
 import '../../data/group_data_repository.dart';
 import '../../data/groups_repository.dart';
 import '../../data/loans_repository.dart';
@@ -12,6 +13,7 @@ import '../../data/push_notifications.dart';
 import '../../domain/models/expense.dart';
 import '../../domain/models/group.dart';
 import '../account/account_screen.dart';
+import '../bill_split/bill_split_screen.dart';
 import '../dialogs.dart';
 import '../expenses/expense_form_screen.dart';
 import '../loans/loan_form_screen.dart';
@@ -32,6 +34,7 @@ class GroupsScreen extends StatefulWidget {
     required this.loans,
     required this.profile,
     required this.push,
+    required this.billDrafts,
   });
 
   final AuthRepository auth;
@@ -40,6 +43,7 @@ class GroupsScreen extends StatefulWidget {
   final LoansRepository loans;
   final ProfileRepository profile;
   final PushNotifications push;
+  final BillDraftStore billDrafts;
 
   @override
   State<GroupsScreen> createState() => _GroupsScreenState();
@@ -347,6 +351,18 @@ class _GroupsScreenState extends State<GroupsScreen> {
     if (mounted) _reload();
   }
 
+  /// No depende de los grupos: no hace falta recargar al volver.
+  void _openBillSplit() {
+    final userId = widget.auth.currentUserId;
+    if (userId == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            BillSplitScreen(store: widget.billDrafts, userId: userId),
+      ),
+    );
+  }
+
   Future<void> _openAccount() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -400,6 +416,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
               text: 'No se pudieron cargar tus datos.',
               actionLabel: 'Reintentar',
               onAction: _reload,
+              onSplitBill: _openBillSplit,
             );
           }
           final items = [
@@ -420,6 +437,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                   'de tus préstamos.',
               actionLabel: 'Empezar',
               onAction: _new,
+              onSplitBill: _openBillSplit,
             );
           }
           return RefreshIndicator(
@@ -429,29 +447,27 @@ class _GroupsScreenState extends State<GroupsScreen> {
               children: [
                 HomeTotalCard(items: items),
                 const SizedBox(height: 16),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: QuickAction(
-                        icon: Icons.add,
-                        label: 'Gasto',
-                        onTap: () => _quickAdd(loan: false),
-                      ),
+                QuickActions(
+                  actions: [
+                    QuickAction(
+                      icon: Icons.add,
+                      label: 'Gasto',
+                      onTap: () => _quickAdd(loan: false),
                     ),
-                    Expanded(
-                      child: QuickAction(
-                        icon: Icons.handshake_outlined,
-                        label: 'Préstamo',
-                        onTap: () => _quickAdd(loan: true),
-                      ),
+                    QuickAction(
+                      icon: Icons.handshake_outlined,
+                      label: 'Préstamo',
+                      onTap: () => _quickAdd(loan: true),
                     ),
-                    Expanded(
-                      child: QuickAction(
-                        icon: Icons.dashboard_customize_outlined,
-                        label: 'Nuevo',
-                        onTap: _new,
-                      ),
+                    QuickAction(
+                      icon: Icons.receipt_long_outlined,
+                      label: 'Dividir cuenta',
+                      onTap: _openBillSplit,
+                    ),
+                    QuickAction(
+                      icon: Icons.dashboard_customize_outlined,
+                      label: 'Nuevo',
+                      onTap: _new,
                     ),
                   ],
                 ),
@@ -534,11 +550,19 @@ class _Sheet extends StatelessWidget {
 }
 
 class _Message extends StatelessWidget {
-  const _Message({required this.text, this.actionLabel, this.onAction});
+  const _Message({
+    required this.text,
+    required this.actionLabel,
+    required this.onAction,
+    required this.onSplitBill,
+  });
 
   final String text;
-  final String? actionLabel;
-  final VoidCallback? onAction;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  /// Dividir una cuenta funciona sin grupos y sin conexión.
+  final VoidCallback onSplitBill;
 
   @override
   Widget build(BuildContext context) {
@@ -549,10 +573,13 @@ class _Message extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(text, textAlign: TextAlign.center),
-            if (actionLabel != null) ...[
-              const SizedBox(height: 16),
-              OutlinedButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
+            const SizedBox(height: 16),
+            OutlinedButton(onPressed: onAction, child: Text(actionLabel)),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: onSplitBill,
+              child: const Text('Dividir una cuenta'),
+            ),
           ],
         ),
       ),

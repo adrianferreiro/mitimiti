@@ -153,6 +153,39 @@ class QuickAction extends StatelessWidget {
   );
 }
 
+/// Las acciones en una fila, o de a dos si no entran (pantalla angosta o letra
+/// grande).
+class QuickActions extends StatelessWidget {
+  const QuickActions({super.key, required this.actions});
+
+  final List<QuickAction> actions;
+
+  /// Lo que necesita la palabra más larga con la letra normal.
+  static const _minWidth = 70.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final needed = MediaQuery.textScalerOf(context).scale(_minWidth);
+      final perRow = constraints.maxWidth / actions.length >= needed
+          ? actions.length
+          : 2;
+      return Column(
+        children: [
+          for (var i = 0; i < actions.length; i += perRow)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final a in actions.skip(i).take(perRow))
+                  Expanded(child: a),
+              ],
+            ),
+        ],
+      );
+    },
+  );
+}
+
 /// Las tarjetas de a dos por fila; si son impares, la última va a lo ancho.
 class GroupGrid extends StatelessWidget {
   const GroupGrid({super.key, required this.items, required this.onTap});
