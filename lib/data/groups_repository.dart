@@ -10,10 +10,15 @@ class GroupsRepository {
 
   static const _columns = 'id, name, invite_code, kind';
 
-  /// Grupos del usuario actual (RLS filtra los ajenos).
+  /// Grupos del usuario actual (RLS filtra los ajenos). Los de un tipo que
+  /// esta versión no conoce se omiten, para que la lista cargue igual.
   Future<List<Group>> myGroups() => _guard(() async {
     final rows = await _db.from('groups').select(_columns).order('created_at');
-    return rows.map(_fromRow).toList();
+    final known = GroupKind.values.asNameMap();
+    return rows
+        .where((row) => known.containsKey(row['kind']))
+        .map(_fromRow)
+        .toList();
   });
 
   Future<Group> createGroup(String name, GroupKind kind) => _guard(() async {
