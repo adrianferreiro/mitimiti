@@ -92,18 +92,17 @@ class _GroupsScreenState extends State<GroupsScreen> {
   }
 
   Future<void> _createGroup() async {
-    final name = await _askText(
-      title: 'Nuevo grupo',
-      label: 'Nombre',
-      hint: 'Ej: Depto',
-      action: 'Crear',
+    final group = await showDialog<_NewGroup>(
+      context: context,
+      builder: (_) => const _NewGroupDialog(),
     );
-    if (name == null) return;
-    await _runAndOpen(() => widget.groups.createGroup(name));
+    if (group == null) return;
+    await _runAndOpen(() => widget.groups.createGroup(group.name, group.kind));
   }
 
   Future<void> _joinGroup() async {
-    final code = await _askText(
+    final code = await showTextPrompt(
+      context,
       title: 'Unirme a un grupo',
       label: 'Código de invitación',
       hint: 'Ej: A1B2C3',
@@ -157,26 +156,11 @@ class _GroupsScreenState extends State<GroupsScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<String?> _askText({
-    required String title,
-    required String label,
-    required String hint,
-    required String action,
-    bool uppercase = false,
-  }) => showTextPrompt(
-    context,
-    title: title,
-    label: label,
-    hint: hint,
-    action: action,
-    uppercase: uppercase,
-  );
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Mis grupos'),
+        title: const Text('Mitimiti'),
         actions: [
           IconButton(
             tooltip: 'Mi cuenta',
@@ -194,7 +178,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
           }
           if (snapshot.hasError) {
             return _Message(
-              text: 'No se pudieron cargar tus grupos.',
+              text: 'No se pudieron cargar tus datos.',
               actionLabel: 'Reintentar',
               onAction: _reload,
             );
@@ -203,8 +187,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
           if (groups.isEmpty) {
             return const _Message(
               text:
-                  'Todavía no estás en ningún grupo.\n'
-                  'Creá uno o unite con el código que te pasaron.',
+                  'Todavía no tenés nada.\n'
+                  'Creá uno para anotar tus gastos o repartirlos con otros, '
+                  'o unite con un código.',
             );
           }
           return RefreshIndicator(
@@ -222,11 +207,15 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         horizontal: 16,
                         vertical: 6,
                       ),
-                      leading: const CircleAvatar(
+                      leading: CircleAvatar(
                         radius: 22,
                         backgroundColor: AppColors.accent,
                         foregroundColor: AppColors.ink,
-                        child: Icon(Icons.group_outlined),
+                        child: Icon(
+                          group.isPersonal
+                              ? Icons.person_outline
+                              : Icons.group_outlined,
+                        ),
                       ),
                       title: Text(group.name),
                       trailing: const Icon(Icons.chevron_right),
@@ -255,13 +244,94 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 child: FilledButton.icon(
                   onPressed: _createGroup,
                   icon: const Icon(Icons.add),
-                  label: const Text('Crear grupo'),
+                  label: const Text('Crear'),
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Lo que devuelve [_NewGroupDialog].
+typedef _NewGroup = ({String name, GroupKind kind});
+
+/// Pide el nombre y el tipo del grupo nuevo.
+class _NewGroupDialog extends StatefulWidget {
+  const _NewGroupDialog();
+
+  @override
+  State<_NewGroupDialog> createState() => _NewGroupDialogState();
+}
+
+class _NewGroupDialogState extends State<_NewGroupDialog> {
+  final _name = TextEditingController();
+  var _kind = GroupKind.shared;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop<_NewGroup>((name: name, kind: _kind));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final personal = _kind == GroupKind.personal;
+    return AlertDialog(
+      title: const Text('¿Para qué es?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SegmentedButton<GroupKind>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: GroupKind.shared, label: Text('En grupo')),
+                ButtonSegment(
+                  value: GroupKind.personal,
+                  label: Text('Solo para mí'),
+                ),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (s) => setState(() => _kind = s.first),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              personal
+                  ? 'Para anotar tus propios gastos. Solo lo ves vos.'
+                  : 'Para repartir gastos con otras personas.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              autofocus: true,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                labelText: 'Nombre',
+                hintText: personal ? 'Ej: Mis gastos' : 'Ej: Depto',
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Crear')),
+      ],
     );
   }
 }

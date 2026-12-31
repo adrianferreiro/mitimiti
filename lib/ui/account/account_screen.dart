@@ -97,7 +97,8 @@ class _AccountScreenState extends State<AccountScreen> {
       title: '¿Eliminar tu cuenta?',
       message:
           'Se borran tus datos de acceso y no vas a poder volver a entrar con '
-          'esta cuenta. Los grupos donde estás solo se borran. En los grupos '
+          'esta cuenta. Tus gastos personales y los grupos donde estás solo '
+          'se borran. En los grupos '
           'compartidos, tus gastos y pagos quedan a nombre de "Usuario '
           'eliminado" para que el saldo de los demás no cambie.\n\n'
           'No se puede deshacer.',
