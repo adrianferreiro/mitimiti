@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'data/auth_repository.dart';
+import 'data/bill_draft_store.dart';
 import 'data/group_data_repository.dart';
 import 'data/groups_repository.dart';
 import 'data/loans_repository.dart';
@@ -20,6 +21,7 @@ class MitimitiApp extends StatelessWidget {
     required this.loans,
     required this.profile,
     required this.push,
+    required this.billDrafts,
   });
 
   final AuthRepository auth;
@@ -28,6 +30,7 @@ class MitimitiApp extends StatelessWidget {
   final LoansRepository loans;
   final ProfileRepository profile;
   final PushNotifications push;
+  final BillDraftStore billDrafts;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +51,7 @@ class MitimitiApp extends StatelessWidget {
                 loans: loans,
                 profile: profile,
                 push: push,
+                billDrafts: billDrafts,
               )
             : LoginScreen(auth: auth),
       ),
