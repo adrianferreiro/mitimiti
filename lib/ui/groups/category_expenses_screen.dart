@@ -12,6 +12,7 @@ class CategoryExpensesScreen extends StatelessWidget {
   const CategoryExpensesScreen({
     super.key,
     required this.data,
+    required this.personal,
     required this.categoryId,
     required this.month,
     required this.onRefresh,
@@ -20,6 +21,9 @@ class CategoryExpensesScreen extends StatelessWidget {
 
   /// Los datos del grupo, que `GroupScreen` actualiza en cada recarga.
   final ValueListenable<GroupData> data;
+
+  /// Si es un grupo personal: no muestra quién pagó.
+  final bool personal;
   final String categoryId;
 
   /// `null` = todos los meses.
@@ -61,6 +65,7 @@ class CategoryExpensesScreen extends StatelessWidget {
                   ExpenseMovements(
                     data: data,
                     expenses: expenses,
+                    showPayer: !personal,
                     onTapExpense: (e) => onTapExpense(data, e),
                   ),
               ],

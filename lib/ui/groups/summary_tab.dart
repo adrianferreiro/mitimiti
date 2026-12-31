@@ -12,6 +12,7 @@ class SummaryTab extends StatelessWidget {
   const SummaryTab({
     super.key,
     required this.data,
+    required this.personal,
     required this.month,
     required this.onMonthChanged,
     required this.currentUserId,
@@ -20,6 +21,9 @@ class SummaryTab extends StatelessWidget {
   });
 
   final GroupData data;
+
+  /// Si es un grupo personal: no muestra cuánto pagó cada uno.
+  final bool personal;
 
   /// `null` = todos los meses.
   final DateTime? month;
@@ -94,20 +98,21 @@ class SummaryTab extends StatelessWidget {
                   ),
               ],
             ),
-            _Section(
-              title: 'Pagado por cada uno',
-              rows: [
-                for (final id in data.memberIds)
-                  if (participants.contains(id) || byMember[id]! > 0)
-                    _Row(
-                      label: id == currentUserId
-                          ? '${data.memberName(id)} (yo)'
-                          : data.memberName(id),
-                      cents: byMember[id]!,
-                      total: total,
-                    ),
-              ],
-            ),
+            if (!personal)
+              _Section(
+                title: 'Pagado por cada uno',
+                rows: [
+                  for (final id in data.memberIds)
+                    if (participants.contains(id) || byMember[id]! > 0)
+                      _Row(
+                        label: id == currentUserId
+                            ? '${data.memberName(id)} (yo)'
+                            : data.memberName(id),
+                        cents: byMember[id]!,
+                        total: total,
+                      ),
+                ],
+              ),
           ],
         ],
       ),

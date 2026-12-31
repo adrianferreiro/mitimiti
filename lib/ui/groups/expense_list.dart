@@ -67,11 +67,15 @@ class ExpenseMovements extends StatelessWidget {
     super.key,
     required this.data,
     required this.expenses,
+    required this.showPayer,
     required this.onTapExpense,
   });
 
   final GroupData data;
   final List<Expense> expenses;
+
+  /// `false` en los grupos personales, donde siempre paga uno mismo.
+  final bool showPayer;
   final void Function(Expense) onTapExpense;
 
   @override
@@ -101,7 +105,7 @@ class ExpenseMovements extends StatelessWidget {
                     ),
                     subtitle: Text(
                       [
-                        'Pagó ${data.memberName(e.paidBy)}',
+                        if (showPayer) 'Pagó ${data.memberName(e.paidBy)}',
                         formatDate(e.date),
                       ].join(' · '),
                     ),

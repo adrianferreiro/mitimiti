@@ -13,6 +13,7 @@ class ExpenseFormScreen extends StatefulWidget {
     required this.repository,
     required this.groupId,
     required this.data,
+    required this.personal,
     required this.currentUserId,
     this.expense,
   });
@@ -20,6 +21,9 @@ class ExpenseFormScreen extends StatefulWidget {
   final GroupDataRepository repository;
   final String groupId;
   final GroupData data;
+
+  /// Si es un grupo personal: no pregunta quién pagó.
+  final bool personal;
   final String currentUserId;
 
   /// El gasto a editar, o `null` para cargar uno nuevo.
@@ -107,7 +111,11 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('¿Borrar este gasto?'),
-        content: const Text('Se recalcula el saldo del grupo.'),
+        content: Text(
+          widget.personal
+              ? 'No se puede deshacer.'
+              : 'Se recalcula el saldo del grupo.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -201,26 +209,28 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               onChanged: (v) => setState(() => _categoryId = v),
               validator: (v) => v == null ? 'Elegí una categoría' : null,
             ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _paidBy,
-              decoration: const InputDecoration(labelText: 'Pagó'),
-              items: [
-                // Los dados de baja no pueden pagar gastos nuevos; al editar
-                // uno que pagó alguien dado de baja, se lo sigue mostrando.
-                for (final m in data.members)
-                  if (m.isActive || m.userId == widget.expense?.paidBy)
-                    DropdownMenuItem(
-                      value: m.userId,
-                      child: Text(
-                        m.userId == widget.currentUserId
-                            ? '${m.displayName} (yo)'
-                            : m.displayName,
+            if (!widget.personal) ...[
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: _paidBy,
+                decoration: const InputDecoration(labelText: 'Pagó'),
+                items: [
+                  // Los dados de baja no pueden pagar gastos nuevos; al editar
+                  // uno que pagó alguien dado de baja, se lo sigue mostrando.
+                  for (final m in data.members)
+                    if (m.isActive || m.userId == widget.expense?.paidBy)
+                      DropdownMenuItem(
+                        value: m.userId,
+                        child: Text(
+                          m.userId == widget.currentUserId
+                              ? '${m.displayName} (yo)'
+                              : m.displayName,
+                        ),
                       ),
-                    ),
-              ],
-              onChanged: (v) => setState(() => _paidBy = v!),
-            ),
+                ],
+                onChanged: (v) => setState(() => _paidBy = v!),
+              ),
+            ],
             const SizedBox(height: 16),
             InkWell(
               onTap: _pickDate,

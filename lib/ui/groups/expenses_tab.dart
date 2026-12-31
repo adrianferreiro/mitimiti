@@ -12,6 +12,7 @@ class ExpensesTab extends StatelessWidget {
   const ExpensesTab({
     super.key,
     required this.data,
+    required this.personal,
     required this.month,
     required this.onMonthChanged,
     required this.onRefresh,
@@ -19,6 +20,9 @@ class ExpensesTab extends StatelessWidget {
   });
 
   final GroupData data;
+
+  /// Si es un grupo personal: no muestra quién pagó.
+  final bool personal;
 
   /// `null` = todos los meses.
   final DateTime? month;
@@ -54,6 +58,7 @@ class ExpensesTab extends StatelessWidget {
             ExpenseMovements(
               data: data,
               expenses: expenses,
+              showPayer: !personal,
               onTapExpense: onTapExpense,
             ),
           ],

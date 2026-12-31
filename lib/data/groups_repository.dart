@@ -8,19 +8,18 @@ class GroupsRepository {
 
   final SupabaseClient _db;
 
+  static const _columns = 'id, name, invite_code, kind';
+
   /// Grupos del usuario actual (RLS filtra los ajenos).
   Future<List<Group>> myGroups() => _guard(() async {
-    final rows = await _db
-        .from('groups')
-        .select('id, name, invite_code')
-        .order('created_at');
+    final rows = await _db.from('groups').select(_columns).order('created_at');
     return rows.map(_fromRow).toList();
   });
 
-  Future<Group> createGroup(String name) => _guard(() async {
+  Future<Group> createGroup(String name, GroupKind kind) => _guard(() async {
     final row = await _db.rpc<Map<String, dynamic>>(
       'create_group',
-      params: {'group_name': name},
+      params: {'group_name': name, 'group_kind': kind.name},
     );
     return _fromRow(row);
   });
@@ -33,15 +32,24 @@ class GroupsRepository {
     return _fromRow(row);
   });
 
-  Future<Group> renameGroup(String groupId, String name) => _guard(() async {
-    final row = await _db
-        .from('groups')
-        .update({'name': name})
-        .eq('id', groupId)
-        .select('id, name, invite_code')
-        .single();
-    return _fromRow(row);
-  });
+  Future<Group> renameGroup(String groupId, String name) =>
+      _update(groupId, {'name': name});
+
+  /// Pasa el grupo a personal. La base solo lo permite si tiene un único
+  /// miembro, y después no deja volver a compartirlo.
+  Future<Group> makePersonal(String groupId) =>
+      _update(groupId, {'kind': GroupKind.personal.name});
+
+  Future<Group> _update(String groupId, Map<String, dynamic> values) =>
+      _guard(() async {
+        final row = await _db
+            .from('groups')
+            .update(values)
+            .eq('id', groupId)
+            .select(_columns)
+            .single();
+        return _fromRow(row);
+      });
 
   /// Saca al usuario actual del grupo. La base lo impide si tiene gastos o
   /// pagos registrados en el grupo (las FKs apuntan a su membresía): salir
@@ -69,6 +77,7 @@ class GroupsRepository {
     id: row['id'] as String,
     name: row['name'] as String,
     inviteCode: row['invite_code'] as String,
+    kind: GroupKind.values.byName(row['kind'] as String),
   );
 
   Future<T> _guard<T>(Future<T> Function() action) async {

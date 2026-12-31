@@ -21,7 +21,8 @@ import 'expenses_tab.dart';
 import 'members_screen.dart';
 import 'summary_tab.dart';
 
-/// Un grupo: pestañas de gastos, resumen y saldo, y acceso a los miembros.
+/// Un grupo: pestañas de gastos, resumen y saldo, y acceso a los miembros. En
+/// los personales no hay saldo ni miembros.
 ///
 /// Se mantiene al día solo: escucha cambios en vivo y recarga al volver a la
 /// app desde segundo plano.
@@ -48,7 +49,8 @@ class GroupScreen extends StatefulWidget {
 }
 
 class _GroupScreenState extends State<GroupScreen> {
-  /// Copia local para reflejar un renombre sin volver a la lista.
+  /// Copia local para reflejar un cambio de nombre o de tipo sin volver a la
+  /// lista.
   late Group _group = widget.group;
 
   late Future<GroupData> _data = widget.repository.load(widget.group.id);
@@ -113,6 +115,7 @@ class _GroupScreenState extends State<GroupScreen> {
           repository: widget.repository,
           groupId: widget.group.id,
           data: data,
+          personal: _group.isPersonal,
           currentUserId: widget.currentUserId,
           expense: expense,
         ),
@@ -128,6 +131,7 @@ class _GroupScreenState extends State<GroupScreen> {
       MaterialPageRoute<void>(
         builder: (_) => CategoryExpensesScreen(
           data: live,
+          personal: _group.isPersonal,
           categoryId: categoryId,
           month: _month,
           onRefresh: _reload,
@@ -151,6 +155,8 @@ class _GroupScreenState extends State<GroupScreen> {
           ),
         );
         await _reload();
+      case _MenuAction.makePersonal:
+        await _makePersonal();
       case _MenuAction.account:
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -168,14 +174,35 @@ class _GroupScreenState extends State<GroupScreen> {
   Future<void> _rename() async {
     final name = await showTextPrompt(
       context,
-      title: 'Renombrar grupo',
+      title: 'Renombrar',
       label: 'Nombre',
       action: 'Guardar',
       initialValue: _group.name,
     );
     if (name == null || name == _group.name) return;
+    await _updateGroup(() => widget.groups.renameGroup(_group.id, name));
+  }
+
+  /// No tiene vuelta atrás: si después se sumara alguien, vería todos los
+  /// gastos anteriores y se repartirían también con esa persona.
+  Future<void> _makePersonal() async {
+    final yes = await confirm(
+      context,
+      title: '¿Usar solo para vos?',
+      message:
+          'Se ocultan el saldo, las invitaciones y quién pagó cada gasto, y '
+          'nadie va a poder unirse. Tus gastos y categorías no cambian.\n\n'
+          'No se puede volver a compartir: para repartir gastos con alguien, '
+          'creá un grupo.',
+      action: 'Usar solo para mí',
+    );
+    if (!yes) return;
+    await _updateGroup(() => widget.groups.makePersonal(_group.id));
+  }
+
+  Future<void> _updateGroup(Future<Group> Function() action) async {
     try {
-      final updated = await widget.groups.renameGroup(_group.id, name);
+      final updated = await action();
       if (mounted) setState(() => _group = updated);
     } on AppException catch (e) {
       _showError(e.message);
@@ -243,53 +270,68 @@ class _GroupScreenState extends State<GroupScreen> {
         if (snapshot.hasData) _last = snapshot.data;
         final data = _last;
         final loading = snapshot.connectionState != ConnectionState.done;
+        final personal = _group.isPersonal;
 
         return DefaultTabController(
-          length: 3,
+          // Al cambiar de tipo cambian las pestañas: arranca de nuevo.
+          key: ValueKey(personal),
+          length: personal ? 2 : 3,
           child: Scaffold(
             appBar: AppBar(
               title: Text(_group.name),
               actions: [
-                IconButton(
-                  tooltip: 'Miembros e invitación',
-                  icon: const Icon(Icons.group_add_outlined),
-                  onPressed: data == null ? null : () => _openMembers(data),
-                ),
-                const SizedBox(width: 8),
+                if (!personal) ...[
+                  IconButton(
+                    tooltip: 'Miembros e invitación',
+                    icon: const Icon(Icons.group_add_outlined),
+                    onPressed: data == null ? null : () => _openMembers(data),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 PopupMenuButton<_MenuAction>(
                   tooltip: 'Más opciones',
                   icon: const Icon(Icons.more_horiz),
                   position: PopupMenuPosition.under,
                   onSelected: (action) => _onMenu(action, data),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
                       value: _MenuAction.rename,
                       child: ListTile(
                         leading: Icon(Icons.edit_outlined),
-                        title: Text('Renombrar grupo'),
+                        title: Text('Renombrar'),
                       ),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: _MenuAction.categories,
                       child: ListTile(
                         leading: Icon(Icons.category_outlined),
                         title: Text('Categorías'),
                       ),
                     ),
-                    PopupMenuItem(
+                    // Solo si no hay nadie más en el grupo.
+                    if (!personal && data?.members.length == 1)
+                      const PopupMenuItem(
+                        value: _MenuAction.makePersonal,
+                        child: ListTile(
+                          leading: Icon(Icons.person_pin_outlined),
+                          title: Text('Usar solo para mí'),
+                        ),
+                      ),
+                    const PopupMenuItem(
                       value: _MenuAction.account,
                       child: ListTile(
                         leading: Icon(Icons.person_outline),
                         title: Text('Mi cuenta'),
                       ),
                     ),
-                    PopupMenuItem(
-                      value: _MenuAction.leave,
-                      child: ListTile(
-                        leading: Icon(Icons.exit_to_app),
-                        title: Text('Salir del grupo'),
+                    if (!personal)
+                      const PopupMenuItem(
+                        value: _MenuAction.leave,
+                        child: ListTile(
+                          leading: Icon(Icons.exit_to_app),
+                          title: Text('Salir del grupo'),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(width: 12),
@@ -304,11 +346,11 @@ class _GroupScreenState extends State<GroupScreen> {
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(999),
                     ),
-                    child: const TabBar(
+                    child: TabBar(
                       tabs: [
-                        Tab(text: 'Gastos', height: 44),
-                        Tab(text: 'Resumen', height: 44),
-                        Tab(text: 'Saldo', height: 44),
+                        const Tab(text: 'Gastos', height: 44),
+                        const Tab(text: 'Resumen', height: 44),
+                        if (!personal) const Tab(text: 'Saldo', height: 44),
                       ],
                     ),
                   ),
@@ -346,6 +388,7 @@ class _GroupScreenState extends State<GroupScreen> {
                           children: [
                             ExpensesTab(
                               data: data,
+                              personal: personal,
                               month: _month,
                               onMonthChanged: _setMonth,
                               onRefresh: _reload,
@@ -354,19 +397,21 @@ class _GroupScreenState extends State<GroupScreen> {
                             ),
                             SummaryTab(
                               data: data,
+                              personal: personal,
                               month: _month,
                               onMonthChanged: _setMonth,
                               currentUserId: widget.currentUserId,
                               onRefresh: _reload,
                               onTapCategory: (id) => _openCategory(data, id),
                             ),
-                            BalanceTab(
-                              group: _group,
-                              data: data,
-                              repository: widget.repository,
-                              currentUserId: widget.currentUserId,
-                              onChanged: _reload,
-                            ),
+                            if (!personal)
+                              BalanceTab(
+                                group: _group,
+                                data: data,
+                                repository: widget.repository,
+                                currentUserId: widget.currentUserId,
+                                onChanged: _reload,
+                              ),
                           ],
                         ),
                       ),
@@ -390,7 +435,7 @@ class _LoadError extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('No se pudo cargar el grupo.'),
+          const Text('No se pudieron cargar los gastos.'),
           const SizedBox(height: 16),
           OutlinedButton(onPressed: onRetry, child: const Text('Reintentar')),
         ],
@@ -399,4 +444,4 @@ class _LoadError extends StatelessWidget {
   }
 }
 
-enum _MenuAction { rename, categories, account, leave }
+enum _MenuAction { rename, categories, makePersonal, account, leave }
