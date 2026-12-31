@@ -239,12 +239,12 @@ class _LoansScreenState extends State<LoansScreen> {
               ),
             ),
           if (pending.isNotEmpty)
-            LoanSection(
+            TitledCard(
               title: 'Pendientes',
               children: [for (final p in pending) tile(p)],
             ),
           if (settled.isNotEmpty)
-            LoanSection(
+            TitledCard(
               title: 'Al día',
               children: [for (final p in settled) tile(p)],
             ),

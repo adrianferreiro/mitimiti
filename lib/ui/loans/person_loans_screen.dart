@@ -125,7 +125,7 @@ class PersonLoansScreen extends StatelessWidget {
                     ),
                   ),
                 if (pending.isNotEmpty)
-                  LoanSection(
+                  TitledCard(
                     title: 'Pendientes',
                     children: [
                       for (final l in pending)
@@ -133,7 +133,7 @@ class PersonLoansScreen extends StatelessWidget {
                     ],
                   ),
                 if (settled.isNotEmpty)
-                  LoanSection(
+                  TitledCard(
                     title: 'Saldados',
                     children: [
                       for (final l in settled)

@@ -122,7 +122,7 @@ class LoanScreen extends StatelessWidget {
                   ),
                 ],
                 if (loan.repayments.isNotEmpty)
-                  LoanSection(
+                  TitledCard(
                     title: 'Devoluciones',
                     children: [
                       for (final r in loan.repayments)

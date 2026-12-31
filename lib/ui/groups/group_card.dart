@@ -10,96 +10,40 @@ import '../../domain/summary.dart';
 import '../format.dart';
 import '../theme.dart';
 
-/// Un grupo en la pantalla inicial: el dato que importa según su tipo y un
-/// botón para cargar algo sin entrar.
-class GroupCard extends StatelessWidget {
-  const GroupCard({
-    super.key,
+/// Un grupo con los datos que necesita la pantalla inicial. Tiene [data] o
+/// [loans] según su tipo; los dos son `null` mientras no cargaron.
+class HomeGroup {
+  const HomeGroup({
     required this.group,
-    required this.data,
-    required this.loans,
-    required this.failed,
     required this.currentUserId,
-    required this.onTap,
-    required this.onAdd,
+    this.data,
+    this.loans,
+    this.failed = false,
   });
 
   final Group group;
-
-  /// Los datos del grupo, o `null` si no cargaron o es de préstamos.
+  final String? currentUserId;
   final GroupData? data;
-
-  /// Los préstamos, o `null` si no cargaron o es de otro tipo.
   final LoansData? loans;
 
-  /// Si falló la última carga de sus datos.
+  /// Si falló la última carga.
   final bool failed;
-  final String? currentUserId;
-  final VoidCallback onTap;
-  final VoidCallback onAdd;
 
-  @override
-  Widget build(BuildContext context) {
-    final isLoans = group.kind == GroupKind.loans;
-    final loaded = data != null || loans != null;
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
-        leading: KindAvatar(kind: group.kind),
-        title: Text(group.name),
-        subtitle: Text.rich(TextSpan(children: _summary(context))),
-        trailing: IconButton(
-          tooltip: isLoans
-              ? 'Agregar préstamo en ${group.name}'
-              : 'Agregar gasto en ${group.name}',
-          style: IconButton.styleFrom(
-            backgroundColor: AppColors.accentTint,
-            minimumSize: const Size.square(48),
-          ),
-          icon: const Icon(Icons.add),
-          // El formulario necesita las categorías, miembros o personas.
-          onPressed: loaded ? onAdd : null,
-        ),
-        onTap: onTap,
-      ),
-    );
-  }
+  bool get isLoaded => data != null || loans != null;
 
-  List<InlineSpan> _summary(BuildContext context) {
-    final data = this.data;
+  /// Lo que le deben al usuario y lo que debe, en centavos. En los personales
+  /// no hay deudas.
+  ({int owed, int owes}) get debts {
     final loans = this.loans;
-    if (loans != null) return _loansSummary(context, loans);
-    if (data != null) {
-      return group.isPersonal
-          ? _monthSummary(context, data)
-          : _balanceSummary(context, data);
+    if (loans != null) {
+      return (
+        owed: pendingTotal(loans.loans, lent: true),
+        owes: pendingTotal(loans.loans, lent: false),
+      );
     }
-    return [TextSpan(text: failed ? 'No se pudo cargar el resumen' : '…')];
-  }
-
-  /// Lo gastado en el mes en curso.
-  List<InlineSpan> _monthSummary(BuildContext context, GroupData data) {
-    final month = monthOf(DateTime.now());
-    final total = expensesInMonth(
-      data.expenses,
-      month,
-    ).fold(0, (sum, e) => sum + e.amountCents);
-    if (total == 0) {
-      return [TextSpan(text: 'Sin gastos en ${monthName(month)}')];
-    }
-    return [
-      _amount(context, total, AppColors.ink),
-      TextSpan(text: ' en ${monthName(month)}'),
-    ];
-  }
-
-  /// El saldo propio, de todo el historial como en la pestaña Saldo.
-  List<InlineSpan> _balanceSummary(BuildContext context, GroupData data) {
-    if (data.members.length < 2) {
-      return const [TextSpan(text: 'Invitá a alguien para repartir')];
-    }
-    if (data.expenses.isEmpty && data.settlements.isEmpty) {
-      return const [TextSpan(text: 'Todavía no hay gastos')];
+    final data = this.data;
+    if (data == null || group.isPersonal || data.members.isEmpty) {
+      return (owed: 0, owes: 0);
     }
     final balance =
         netBalances(
@@ -109,50 +53,121 @@ class GroupCard extends StatelessWidget {
           leftOn: data.leftOn,
         )[currentUserId] ??
         0;
-    if (balance == 0) return const [TextSpan(text: 'Estás a mano')];
-    return balance > 0 ? _owed(context, balance) : _owes(context, -balance);
+    return balance > 0 ? (owed: balance, owes: 0) : (owed: 0, owes: -balance);
   }
 
-  List<InlineSpan> _loansSummary(BuildContext context, LoansData data) {
-    final owed = pendingTotal(data.loans, lent: true);
-    final owes = pendingTotal(data.loans, lent: false);
-    if (owed == 0 && owes == 0) {
-      return [
-        TextSpan(
-          text: data.loans.isEmpty
-              ? 'Todavía no hay préstamos'
-              : 'Nada pendiente',
+  /// Lo gastado en el mes en curso, en centavos.
+  int get monthTotal => expensesInMonth(
+    data?.expenses ?? const [],
+    monthOf(DateTime.now()),
+  ).fold(0, (sum, e) => sum + e.amountCents);
+}
+
+/// Tarjeta de un grupo: el monto que importa según su tipo como protagonista.
+class GroupCard extends StatelessWidget {
+  const GroupCard({super.key, required this.item, required this.onTap});
+
+  final HomeGroup item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final summary = _summary();
+    final cents = summary.cents;
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  KindAvatar(kind: item.group.kind, radius: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item.group.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (cents != null)
+                // Achica los montos largos en vez de cortarlos.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    formatCents(cents),
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: summary.color,
+                    ),
+                  ),
+                ),
+              Text(
+                summary.caption,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ],
+          ),
         ),
-      ];
-    }
-    return [
-      if (owed > 0) ..._owed(context, owed),
-      if (owed > 0 && owes > 0) const TextSpan(text: '\n'),
-      if (owes > 0) ..._owes(context, owes),
-    ];
+      ),
+    );
   }
 
-  List<InlineSpan> _owed(BuildContext context, int cents) => [
-    const TextSpan(text: 'Te deben '),
-    _amount(context, cents, AppColors.positive),
-  ];
+  ({int? cents, Color color, String caption}) _summary() {
+    ({int? cents, Color color, String caption}) only(String caption) =>
+        (cents: null, color: AppColors.ink, caption: caption);
 
-  List<InlineSpan> _owes(BuildContext context, int cents) => [
-    const TextSpan(text: 'Debés '),
-    _amount(context, cents, AppColors.red),
-  ];
+    if (!item.isLoaded) {
+      return only(item.failed ? 'No se pudo cargar' : 'Cargando…');
+    }
+    if (item.group.isPersonal) {
+      final month = monthName(DateTime.now());
+      final total = item.monthTotal;
+      return total == 0
+          ? only('Sin gastos en $month')
+          : (cents: total, color: AppColors.ink, caption: 'en $month');
+    }
 
-  TextSpan _amount(BuildContext context, int cents, Color color) => TextSpan(
-    text: formatCents(cents),
-    style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color),
-  );
+    final (:owed, :owes) = item.debts;
+    if (owed > 0) {
+      return (
+        cents: owed,
+        color: AppColors.positive,
+        caption: owes > 0
+            ? 'te deben · debés ${formatCents(owes)}'
+            : 'te deben',
+      );
+    }
+    if (owes > 0) return (cents: owes, color: AppColors.red, caption: 'debés');
+
+    final data = item.data;
+    if (data == null) {
+      return only(
+        item.loans!.loans.isEmpty ? 'Sin préstamos todavía' : 'Nada pendiente',
+      );
+    }
+    if (data.members.length < 2) return only('Invitá a alguien para repartir');
+    return only(data.expenses.isEmpty ? 'Sin gastos todavía' : 'Estás a mano');
+  }
 }
 
 /// Ícono de cada tipo, con uno de los colores del logo para distinguirlos.
 class KindAvatar extends StatelessWidget {
-  const KindAvatar({super.key, required this.kind});
+  const KindAvatar({super.key, required this.kind, this.radius = 22});
 
   final GroupKind kind;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
@@ -174,10 +189,10 @@ class KindAvatar extends StatelessWidget {
       ),
     };
     return CircleAvatar(
-      radius: 22,
+      radius: radius,
       backgroundColor: background,
       foregroundColor: foreground,
-      child: Icon(icon),
+      child: Icon(icon, size: radius),
     );
   }
 }
