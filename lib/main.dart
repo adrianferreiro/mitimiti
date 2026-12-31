@@ -8,6 +8,7 @@ import 'config.dart';
 import 'data/auth_repository.dart';
 import 'data/group_data_repository.dart';
 import 'data/groups_repository.dart';
+import 'data/loans_repository.dart';
 import 'data/profile_repository.dart';
 import 'data/push_notifications.dart';
 import 'firebase_options.dart';
@@ -31,6 +32,7 @@ Future<void> main() async {
       auth: auth,
       groups: GroupsRepository(client),
       groupData: GroupDataRepository(client),
+      loans: LoansRepository(client),
       profile: ProfileRepository(client),
       push: push,
     ),

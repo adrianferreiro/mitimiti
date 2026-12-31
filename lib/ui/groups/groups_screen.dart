@@ -6,11 +6,13 @@ import '../../data/app_exception.dart';
 import '../../data/auth_repository.dart';
 import '../../data/group_data_repository.dart';
 import '../../data/groups_repository.dart';
+import '../../data/loans_repository.dart';
 import '../../data/profile_repository.dart';
 import '../../data/push_notifications.dart';
 import '../../domain/models/group.dart';
 import '../account/account_screen.dart';
 import '../dialogs.dart';
+import '../loans/loans_screen.dart';
 import '../theme.dart';
 import 'group_screen.dart';
 
@@ -22,6 +24,7 @@ class GroupsScreen extends StatefulWidget {
     required this.auth,
     required this.groups,
     required this.groupData,
+    required this.loans,
     required this.profile,
     required this.push,
   });
@@ -29,6 +32,7 @@ class GroupsScreen extends StatefulWidget {
   final AuthRepository auth;
   final GroupsRepository groups;
   final GroupDataRepository groupData;
+  final LoansRepository loans;
   final ProfileRepository profile;
   final PushNotifications push;
 
@@ -130,14 +134,22 @@ class _GroupsScreenState extends State<GroupsScreen> {
     if (userId == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => GroupScreen(
-          group: group,
-          repository: widget.groupData,
-          groups: widget.groups,
-          auth: widget.auth,
-          profile: widget.profile,
-          currentUserId: userId,
-        ),
+        builder: (_) => group.kind == GroupKind.loans
+            ? LoansScreen(
+                group: group,
+                repository: widget.loans,
+                groups: widget.groups,
+                auth: widget.auth,
+                profile: widget.profile,
+              )
+            : GroupScreen(
+                group: group,
+                repository: widget.groupData,
+                groups: widget.groups,
+                auth: widget.auth,
+                profile: widget.profile,
+                currentUserId: userId,
+              ),
       ),
     );
     // Al volver: el grupo pudo cambiar de nombre o el usuario pudo salir.
@@ -188,8 +200,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
             return const _Message(
               text:
                   'Todavía no tenés nada.\n'
-                  'Creá uno para anotar tus gastos o repartirlos con otros, '
-                  'o unite con un código.',
+                  'Creá algo para anotar tus gastos, repartirlos con otros o '
+                  'llevar tus préstamos, o unite con un código.',
             );
           }
           return RefreshIndicator(
@@ -207,16 +219,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         horizontal: 16,
                         vertical: 6,
                       ),
-                      leading: CircleAvatar(
-                        radius: 22,
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: AppColors.ink,
-                        child: Icon(
-                          group.isPersonal
-                              ? Icons.person_outline
-                              : Icons.group_outlined,
-                        ),
-                      ),
+                      leading: _KindAvatar(kind: group.kind),
                       title: Text(group.name),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => _open(group),
@@ -255,6 +258,62 @@ class _GroupsScreenState extends State<GroupsScreen> {
   }
 }
 
+/// Ícono de cada tipo, con uno de los colores del logo para distinguirlos.
+class _KindAvatar extends StatelessWidget {
+  const _KindAvatar({required this.kind});
+
+  final GroupKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, background, foreground) = switch (kind) {
+      GroupKind.shared => (
+        Icons.group_outlined,
+        AppColors.accent,
+        AppColors.ink,
+      ),
+      GroupKind.personal => (
+        Icons.person_outline,
+        AppColors.ink,
+        AppColors.onInk,
+      ),
+      GroupKind.loans => (
+        Icons.handshake_outlined,
+        AppColors.coral,
+        AppColors.ink,
+      ),
+    };
+    return CircleAvatar(
+      radius: 22,
+      backgroundColor: background,
+      foregroundColor: foreground,
+      child: Icon(icon),
+    );
+  }
+}
+
+/// Lo que se puede crear, en el orden en que se ofrece.
+const _options = [
+  (
+    kind: GroupKind.shared,
+    title: 'En grupo',
+    description: 'Repartir gastos con otras personas.',
+    hint: 'Ej: Depto',
+  ),
+  (
+    kind: GroupKind.personal,
+    title: 'Solo para mí',
+    description: 'Anotar tus propios gastos.',
+    hint: 'Ej: Mis gastos',
+  ),
+  (
+    kind: GroupKind.loans,
+    title: 'Préstamos',
+    description: 'Quién te debe y a quién le debés. Solo lo ves vos.',
+    hint: 'Ej: Préstamos',
+  ),
+];
+
 /// Lo que devuelve [_NewGroupDialog].
 typedef _NewGroup = ({String name, GroupKind kind});
 
@@ -284,7 +343,6 @@ class _NewGroupDialogState extends State<_NewGroupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final personal = _kind == GroupKind.personal;
     return AlertDialog(
       title: const Text('¿Para qué es?'),
       content: SingleChildScrollView(
@@ -292,33 +350,27 @@ class _NewGroupDialogState extends State<_NewGroupDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SegmentedButton<GroupKind>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: GroupKind.shared, label: Text('En grupo')),
-                ButtonSegment(
-                  value: GroupKind.personal,
-                  label: Text('Solo para mí'),
+            for (final option in _options)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: _KindAvatar(kind: option.kind),
+                title: Text(option.title),
+                subtitle: Text(option.description),
+                trailing: Icon(
+                  option.kind == _kind
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
                 ),
-              ],
-              selected: {_kind},
-              onSelectionChanged: (s) => setState(() => _kind = s.first),
-            ),
+                selected: option.kind == _kind,
+                onTap: () => setState(() => _kind = option.kind),
+              ),
             const SizedBox(height: 12),
-            Text(
-              personal
-                  ? 'Para anotar tus propios gastos. Solo lo ves vos.'
-                  : 'Para repartir gastos con otras personas.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
             TextField(
               controller: _name,
-              autofocus: true,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(
                 labelText: 'Nombre',
-                hintText: personal ? 'Ej: Mis gastos' : 'Ej: Depto',
+                hintText: _options.firstWhere((o) => o.kind == _kind).hint,
               ),
               onSubmitted: (_) => _submit(),
             ),

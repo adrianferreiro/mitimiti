@@ -5,6 +5,9 @@ enum GroupKind {
 
   /// Una sola persona que anota sus propios gastos.
   personal,
+
+  /// Plata prestada a otras personas o que le prestaron al usuario.
+  loans,
 }
 
 class Group {

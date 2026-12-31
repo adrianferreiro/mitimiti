@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'data/auth_repository.dart';
 import 'data/group_data_repository.dart';
 import 'data/groups_repository.dart';
+import 'data/loans_repository.dart';
 import 'data/profile_repository.dart';
 import 'data/push_notifications.dart';
 import 'ui/auth/login_screen.dart';
@@ -16,6 +17,7 @@ class MitimitiApp extends StatelessWidget {
     required this.auth,
     required this.groups,
     required this.groupData,
+    required this.loans,
     required this.profile,
     required this.push,
   });
@@ -23,6 +25,7 @@ class MitimitiApp extends StatelessWidget {
   final AuthRepository auth;
   final GroupsRepository groups;
   final GroupDataRepository groupData;
+  final LoansRepository loans;
   final ProfileRepository profile;
   final PushNotifications push;
 
@@ -42,6 +45,7 @@ class MitimitiApp extends StatelessWidget {
                 auth: auth,
                 groups: groups,
                 groupData: groupData,
+                loans: loans,
                 profile: profile,
                 push: push,
               )
