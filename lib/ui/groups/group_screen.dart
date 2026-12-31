@@ -16,6 +16,7 @@ import '../expenses/expense_form_screen.dart';
 import '../theme.dart';
 import 'balance_tab.dart';
 import 'categories_screen.dart';
+import 'category_expenses_screen.dart';
 import 'expenses_tab.dart';
 import 'members_screen.dart';
 import 'summary_tab.dart';
@@ -55,6 +56,10 @@ class _GroupScreenState extends State<GroupScreen> {
   /// Lo último que cargó bien, para no vaciar la pantalla mientras recarga.
   GroupData? _last;
 
+  /// Los datos para la pantalla de una categoría, que está en otra ruta y no
+  /// se redibuja con esta. Se crea al abrirla y se actualiza en cada recarga.
+  ValueNotifier<GroupData>? _live;
+
   /// Mes que muestran Gastos y Resumen; `null` = todos. El saldo siempre es
   /// de todo el historial.
   DateTime? _month = monthOf(DateTime.now());
@@ -75,6 +80,7 @@ class _GroupScreenState extends State<GroupScreen> {
     _debounce?.cancel();
     _unwatch();
     _lifecycle.dispose();
+    _live?.dispose();
     super.dispose();
   }
 
@@ -92,7 +98,10 @@ class _GroupScreenState extends State<GroupScreen> {
     setState(() {
       _data = future;
     });
-    return future.then((_) {}, onError: (_) {});
+    return future.then((data) {
+      // Si ya empezó otra recarga, manda esa.
+      if (mounted && identical(future, _data)) _live?.value = data;
+    }, onError: (_) {});
   }
 
   void _setMonth(DateTime? month) => setState(() => _month = month);
@@ -110,6 +119,22 @@ class _GroupScreenState extends State<GroupScreen> {
       ),
     );
     if (changed == true) await _reload();
+  }
+
+  void _openCategory(GroupData data, String categoryId) {
+    final live = _live ??= ValueNotifier(data);
+    live.value = data;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CategoryExpensesScreen(
+          data: live,
+          categoryId: categoryId,
+          month: _month,
+          onRefresh: _reload,
+          onTapExpense: (data, e) => _openExpenseForm(data, expense: e),
+        ),
+      ),
+    );
   }
 
   Future<void> _onMenu(_MenuAction action, GroupData? data) async {
@@ -333,6 +358,7 @@ class _GroupScreenState extends State<GroupScreen> {
                               onMonthChanged: _setMonth,
                               currentUserId: widget.currentUserId,
                               onRefresh: _reload,
+                              onTapCategory: (id) => _openCategory(data, id),
                             ),
                             BalanceTab(
                               group: _group,

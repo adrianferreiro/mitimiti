@@ -16,6 +16,7 @@ class SummaryTab extends StatelessWidget {
     required this.onMonthChanged,
     required this.currentUserId,
     required this.onRefresh,
+    required this.onTapCategory,
   });
 
   final GroupData data;
@@ -25,6 +26,7 @@ class SummaryTab extends StatelessWidget {
   final void Function(DateTime?) onMonthChanged;
   final String currentUserId;
   final Future<void> Function() onRefresh;
+  final void Function(String categoryId) onTapCategory;
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +90,7 @@ class SummaryTab extends StatelessWidget {
                     label: data.categoryName(e.key),
                     cents: e.value,
                     total: total,
+                    onTap: () => onTapCategory(e.key),
                   ),
               ],
             ),
@@ -141,19 +144,26 @@ class _Section extends StatelessWidget {
   }
 }
 
-/// Etiqueta, monto, porcentaje del total y una barra proporcional.
+/// Etiqueta, monto, porcentaje del total y una barra proporcional. Con
+/// [onTap] se puede tocar y muestra una flecha.
 class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.cents, required this.total});
+  const _Row({
+    required this.label,
+    required this.cents,
+    required this.total,
+    this.onTap,
+  });
 
   final String label;
   final int cents;
   final int total;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final fraction = total == 0 ? 0.0 : cents / total;
-    return Padding(
+    final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -165,6 +175,14 @@ class _Row extends StatelessWidget {
                 '${formatCents(cents)}  ·  ${(fraction * 100).round()}%',
                 style: theme.textTheme.bodyMedium,
               ),
+              if (onTap != null) ...[
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: AppColors.textMuted,
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),
@@ -175,5 +193,6 @@ class _Row extends StatelessWidget {
         ],
       ),
     );
+    return onTap == null ? content : InkWell(onTap: onTap, child: content);
   }
 }

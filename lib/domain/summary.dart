@@ -12,6 +12,12 @@ List<Expense> expensesInMonth(List<Expense> expenses, DateTime? month) {
   ];
 }
 
+/// Gastos de la categoría [categoryId], en el mismo orden.
+List<Expense> expensesInCategory(List<Expense> expenses, String categoryId) => [
+  for (final e in expenses)
+    if (e.categoryId == categoryId) e,
+];
+
 /// Total gastado por categoría, en centavos, de mayor a menor (empates por
 /// id para que el orden sea estable).
 List<MapEntry<String, int>> totalsByCategory(List<Expense> expenses) {
